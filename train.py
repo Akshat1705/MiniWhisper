@@ -4,29 +4,21 @@ import torch.nn as nn
 
 from torch.utils.data import DataLoader
 
-from dataset import SpeechDataset, collate_fn
+from dataset import (
+    AN4Dataset,
+    collate_fn
+)
 
-from model import SpeechModel
+from model import MiniWhisper
 
 from tokenizer import Tokenizer
 
 from config import *
 
 
-audio_paths = [
-    "samples/sample1.wav",
-    "samples/sample2.wav"
-]
-
-transcripts = [
-    "hello world",
-    "speech recognition"
-]
-
-
-dataset = SpeechDataset(
-    audio_paths,
-    transcripts
+dataset = AN4Dataset(
+    transcription_file="an4/etc/an4_train.transcription",
+    audio_dir="an4/wav_converted"
 )
 
 loader = DataLoader(
@@ -38,50 +30,61 @@ loader = DataLoader(
 
 tokenizer = Tokenizer()
 
-model = SpeechModel().to(DEVICE)
+model = MiniWhisper().to(DEVICE)
 
 optimizer = torch.optim.Adam(
     model.parameters(),
     lr=LEARNING_RATE
 )
 
-criterion = nn.CTCLoss(blank=0)
-
+criterion = nn.CrossEntropyLoss(
+    ignore_index=tokenizer.pad_id
+)
 
 for epoch in range(EPOCHS):
-
-    print(f"Epoch {epoch+1}")
 
     model.train()
 
     total_loss = 0
 
-    for spectrograms, labels, input_lengths, label_lengths in loader:
+    for (
+        spectrograms,
+        decoder_inputs,
+        decoder_targets
+    ) in loader:
 
-        spectrograms = spectrograms.to(DEVICE)
+        spectrograms = spectrograms.to(
+            DEVICE
+        )
 
-        labels = labels.to(DEVICE)
+        decoder_inputs = decoder_inputs.to(
+            DEVICE
+        )
+
+        decoder_targets = decoder_targets.to(
+            DEVICE
+        )
 
         optimizer.zero_grad()
 
-        outputs = model(spectrograms)
-
-        log_probs = outputs.log_softmax(2)
-
-        print("After log_softmax:", log_probs.shape)
-
-        log_probs = log_probs.permute(1, 0, 2)
-
-        print("After permute:", log_probs.shape)
-
-        loss = criterion(
-            log_probs,
-            labels,
-            input_lengths,
-            label_lengths
+        outputs = model(
+            spectrograms,
+            decoder_inputs
         )
 
-        print("Loss:", loss.item())
+        outputs = outputs.reshape(
+            -1,
+            outputs.shape[-1]
+        )
+
+        decoder_targets = decoder_targets.reshape(
+            -1
+        )
+
+        loss = criterion(
+            outputs,
+            decoder_targets
+        )
 
         loss.backward()
 
@@ -89,9 +92,11 @@ for epoch in range(EPOCHS):
 
         total_loss += loss.item()
 
-    print("Total Loss:", total_loss)
+    print(
+        f"Epoch {epoch+1} Loss: {total_loss}"
+    )
 
 torch.save(
     model.state_dict(),
-    "stt_model.pth"
+    "mini_whisper.pth"
 )

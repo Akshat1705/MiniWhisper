@@ -4,7 +4,7 @@ import librosa
 
 import numpy as np
 
-from model import SpeechModel
+from model import MiniWhisper
 
 from tokenizer import Tokenizer
 
@@ -13,16 +13,15 @@ from config import *
 
 tokenizer = Tokenizer()
 
-model = SpeechModel().to(DEVICE)
+model = MiniWhisper().to(DEVICE)
 
 model.load_state_dict(
-    torch.load("stt_model.pth")
+    torch.load("mini_whisper.pth")
 )
 
 model.eval()
 
-
-audio_path = "samples/sample1.wav"
+audio_path = "test.wav"
 
 audio, sr = librosa.load(
     audio_path,
@@ -40,26 +39,47 @@ mel = librosa.power_to_db(
     ref=np.max
 )
 
-mel = torch.tensor(mel).float()
+mel = torch.tensor(
+    mel
+).float()
 
-mel = mel.transpose(0, 1)
+mel = mel.transpose(0,1)
 
 mel = mel.unsqueeze(0)
 
 mel = mel.to(DEVICE)
 
+generated_tokens = [
+    tokenizer.start_id
+]
+
 with torch.no_grad():
 
-    outputs = model(mel)
+    for _ in range(MAX_TEXT_LENGTH):
 
-    predictions = torch.argmax(
-        outputs,
-        dim=-1
-    )
+        decoder_input = torch.tensor(
+            [generated_tokens]
+        ).to(DEVICE)
 
-tokens = predictions[0].cpu().numpy()
+        outputs = model(
+            mel,
+            decoder_input
+        )
 
-text = tokenizer.decode(tokens)
+        next_token = torch.argmax(
+            outputs[0, -1]
+        ).item()
+
+        generated_tokens.append(
+            next_token
+        )
+
+        if next_token == tokenizer.end_id:
+            break
+
+text = tokenizer.decode(
+    generated_tokens
+)
 
 print("Prediction:")
 print(text)

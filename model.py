@@ -7,7 +7,7 @@ from config import *
 from tokenizer import Tokenizer
 
 
-class SpeechModel(nn.Module):
+class MiniWhisper(nn.Module):
 
     def __init__(self):
 
@@ -15,13 +15,15 @@ class SpeechModel(nn.Module):
 
         tokenizer = Tokenizer()
 
-        vocab_size = len(tokenizer.vocab)
+        vocab_size = len(
+            tokenizer.vocab
+        )
 
         self.cnn = nn.Sequential(
 
             nn.Conv1d(
                 N_MELS,
-                128,
+                D_MODEL,
                 kernel_size=3,
                 padding=1
             ),
@@ -29,8 +31,8 @@ class SpeechModel(nn.Module):
             nn.ReLU(),
 
             nn.Conv1d(
-                128,
-                128,
+                D_MODEL,
+                D_MODEL,
                 kernel_size=3,
                 padding=1
             ),
@@ -38,15 +40,22 @@ class SpeechModel(nn.Module):
             nn.ReLU()
         )
 
-        encoder_layer = nn.TransformerEncoderLayer(
-            d_model=D_MODEL,
-            nhead=NHEAD,
-            batch_first=True
+        self.embedding = nn.Embedding(
+            vocab_size,
+            D_MODEL
         )
 
-        self.transformer = nn.TransformerEncoder(
-            encoder_layer,
-            num_layers=NUM_LAYERS
+        self.pos_embedding = nn.Embedding(
+            MAX_TEXT_LENGTH,
+            D_MODEL
+        )
+
+        self.transformer = nn.Transformer(
+            d_model=D_MODEL,
+            nhead=NHEAD,
+            num_encoder_layers=NUM_ENCODER_LAYERS,
+            num_decoder_layers=NUM_DECODER_LAYERS,
+            batch_first=True
         )
 
         self.classifier = nn.Linear(
@@ -54,28 +63,65 @@ class SpeechModel(nn.Module):
             vocab_size
         )
 
-    def forward(self, x):
+    def generate_mask(self, size):
 
-        print("Input:", x.shape)
+        mask = torch.triu(
+            torch.ones(size, size),
+            diagonal=1
+        )
 
-        x = x.transpose(1, 2)
+        mask = mask.masked_fill(
+            mask == 1,
+            float("-inf")
+        )
 
-        print("After transpose:", x.shape)
+        return mask.to(DEVICE)
 
-        x = self.cnn(x)
+    def forward(
+        self,
+        src,
+        tgt
+    ):
 
-        print("After CNN:", x.shape)
+        print("Input:", src.shape)
 
-        x = x.transpose(1, 2)
+        src = src.transpose(1, 2)
 
-        print("Before Transformer:", x.shape)
+        src = self.cnn(src)
 
-        x = self.transformer(x)
+        src = src.transpose(1, 2)
 
-        print("After Transformer:", x.shape)
+        print("Encoder input:", src.shape)
 
-        x = self.classifier(x)
+        positions = torch.arange(
+            0,
+            tgt.shape[1]
+        ).unsqueeze(0).to(DEVICE)
 
-        print("After Classifier:", x.shape)
+        tgt = self.embedding(tgt)
 
-        return x
+        tgt = tgt + self.pos_embedding(
+            positions
+        )
+
+        print("Decoder input:", tgt.shape)
+
+        tgt_mask = self.generate_mask(
+            tgt.shape[1]
+        )
+
+        output = self.transformer(
+            src=src,
+            tgt=tgt,
+            tgt_mask=tgt_mask
+        )
+
+        print("Transformer output:", output.shape)
+
+        output = self.classifier(
+            output
+        )
+
+        print("Final output:", output.shape)
+
+        return output
