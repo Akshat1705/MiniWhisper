@@ -1,31 +1,21 @@
 import os
-
 import re
+import glob
 
 import torch
-
 import librosa
-
 import numpy as np
 
 from torch.utils.data import Dataset
-
 from torch.nn.utils.rnn import pad_sequence
 
 from tokenizer import Tokenizer
-
 from config import *
 
 
 class AN4Dataset(Dataset):
 
-    def __init__(
-        self,
-        transcription_file,
-        audio_dir
-    ):
-
-        self.audio_dir = audio_dir
+    def __init__(self, transcription_file):
 
         self.tokenizer = Tokenizer()
 
@@ -33,15 +23,42 @@ class AN4Dataset(Dataset):
 
         self.transcripts = []
 
-        with open(transcription_file, "r") as f:
+        self.file_lookup = {}
+
+        for wav_file in glob.glob(
+            "an4/wav/**/*.wav",
+            recursive=True
+        ):
+
+            file_id = os.path.basename(
+                wav_file
+            ).replace(
+                ".wav",
+                ""
+            )
+
+            self.file_lookup[
+                file_id
+            ] = wav_file
+
+        with open(
+            transcription_file,
+            "r"
+        ) as f:
 
             for line in f:
 
                 text = line.split("(")[0]
 
-                text = text.replace("<s>", "")
+                text = text.replace(
+                    "<s>",
+                    ""
+                )
 
-                text = text.replace("</s>", "")
+                text = text.replace(
+                    "</s>",
+                    ""
+                )
 
                 text = text.lower().strip()
 
@@ -58,13 +75,12 @@ class AN4Dataset(Dataset):
                     ""
                 ).strip()
 
-                audio_path = os.path.join(
-                    audio_dir,
-                    file_id + ".wav"
-                )
+                if file_id not in self.file_lookup:
+
+                    continue
 
                 self.audio_paths.append(
-                    audio_path
+                    self.file_lookup[file_id]
                 )
 
                 self.transcripts.append(
@@ -138,8 +154,6 @@ def collate_fn(batch):
 
     decoder_targets = []
 
-    input_lengths = []
-
     for (
         spec,
         dec_input,
@@ -154,10 +168,6 @@ def collate_fn(batch):
 
         decoder_targets.append(
             dec_target
-        )
-
-        input_lengths.append(
-            spec.shape[0]
         )
 
     spectrograms = pad_sequence(

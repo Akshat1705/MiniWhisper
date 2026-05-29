@@ -16,7 +16,10 @@ tokenizer = Tokenizer()
 model = MiniWhisper().to(DEVICE)
 
 model.load_state_dict(
-    torch.load("mini_whisper.pth")
+    torch.load(
+        "mini_whisper.pth",
+        map_location=DEVICE
+    )
 )
 
 model.eval()
@@ -53,6 +56,8 @@ generated_tokens = [
     tokenizer.start_id
 ]
 
+print(generated_tokens)
+
 with torch.no_grad():
 
     for _ in range(MAX_TEXT_LENGTH):
@@ -70,6 +75,13 @@ with torch.no_grad():
             outputs[0, -1]
         ).item()
 
+        probs = torch.softmax(
+          outputs[0, -1],
+          dim=-1
+        )
+
+        confidence = probs[next_token].item()
+
         generated_tokens.append(
             next_token
         )
@@ -77,9 +89,14 @@ with torch.no_grad():
         if next_token == tokenizer.end_id:
             break
 
-text = tokenizer.decode(
-    generated_tokens
-)
+tokens = generated_tokens[1:]
 
+if tokenizer.end_id in tokens:
+    tokens = tokens[:tokens.index(tokenizer.end_id)]
+
+text = tokenizer.decode(tokens)
+
+print("Generated:", generated_tokens)
+print("Decoded:", text)
 print("Prediction:")
 print(text)

@@ -18,4 +18,10 @@ NUM_DECODER_LAYERS = 2
 
 MAX_TEXT_LENGTH = 200
 
-DEVICE = "cuda"
+import torch
+
+DEVICE = (
+    "cuda"
+    if torch.cuda.is_available()
+    else "cpu"
+)

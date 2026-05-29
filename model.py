@@ -83,7 +83,7 @@ class MiniWhisper(nn.Module):
         tgt
     ):
 
-        print("Input:", src.shape)
+        
 
         src = src.transpose(1, 2)
 
@@ -91,7 +91,7 @@ class MiniWhisper(nn.Module):
 
         src = src.transpose(1, 2)
 
-        print("Encoder input:", src.shape)
+        
 
         positions = torch.arange(
             0,
@@ -104,7 +104,7 @@ class MiniWhisper(nn.Module):
             positions
         )
 
-        print("Decoder input:", tgt.shape)
+        
 
         tgt_mask = self.generate_mask(
             tgt.shape[1]
@@ -116,12 +116,10 @@ class MiniWhisper(nn.Module):
             tgt_mask=tgt_mask
         )
 
-        print("Transformer output:", output.shape)
 
         output = self.classifier(
             output
         )
 
-        print("Final output:", output.shape)
 
         return output
