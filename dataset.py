@@ -13,9 +13,89 @@ from tokenizer import Tokenizer
 from config import *
 
 
+def frequency_mask(
+    mel,
+    mask_param=8
+):
+
+    mel = mel.clone()
+
+    freq_dim = mel.shape[1]
+
+    f = np.random.randint(
+        0,
+        mask_param + 1
+    )
+
+    f0 = np.random.randint(
+        0,
+        max(
+            1,
+            freq_dim - f
+        )
+    )
+
+    mel[
+        :,
+        f0:f0+f
+    ] = 0
+
+    return mel
+
+def time_mask(
+    mel,
+    mask_param=15
+):
+
+    mel = mel.clone()
+
+    time_dim = mel.shape[0]
+
+    t = np.random.randint(
+        0,
+        mask_param + 1
+    )
+
+    t0 = np.random.randint(
+        0,
+        max(
+            1,
+            time_dim - t
+        )
+    )
+
+    mel[
+        t0:t0+t,
+        :
+    ] = 0
+
+    return mel
+
+def apply_specaugment(
+    mel
+):
+
+    mel = frequency_mask(
+        mel,
+        FREQ_MASK_PARAM
+    )
+
+    mel = time_mask(
+        mel,
+        TIME_MASK_PARAM
+    )
+
+    return mel
+
 class AN4Dataset(Dataset):
 
-    def __init__(self, transcription_file):
+    def __init__(
+        self,
+        transcription_file,
+        train=True
+    ):
+
+        self.train = train
 
         self.tokenizer = Tokenizer()
 
@@ -117,7 +197,22 @@ class AN4Dataset(Dataset):
             mel
         ).float()
 
-        mel = mel.transpose(0, 1)
+        mel = mel.transpose(
+            0,
+            1
+        )
+
+        if self.train and USE_SPECAUGMENT:
+
+            mel = apply_specaugment(
+                mel
+            )
+        
+        mel = (
+            mel - mel.mean()
+        ) / (
+            mel.std() + 1e-5
+        )
 
         text_tokens = self.tokenizer.encode(
             text
