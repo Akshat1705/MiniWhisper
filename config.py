@@ -33,3 +33,11 @@ DEVICE = (
     if torch.cuda.is_available()
     else "cpu"
 )
+
+CONFORMER_FFN_DIM = 512
+
+CONFORMER_KERNEL_SIZE = 31
+
+NUM_CONFORMER_LAYERS = 4
+
+DROPOUT = 0.1

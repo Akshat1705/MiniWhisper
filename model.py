@@ -70,6 +70,235 @@ class PositionalEncoding(nn.Module):
         )
 
 
+class ConformerConvModule(
+    nn.Module
+):
+
+    def __init__(
+        self,
+        d_model,
+        kernel_size=31
+    ):
+
+        super().__init__()
+
+        self.layer_norm = nn.LayerNorm(
+            d_model
+        )
+
+        self.pointwise_conv1 = nn.Conv1d(
+            d_model,
+            2 * d_model,
+            kernel_size=1
+        )
+
+        self.glu = nn.GLU(
+            dim=1
+        )
+
+        self.depthwise_conv = nn.Conv1d(
+            d_model,
+            d_model,
+            kernel_size=kernel_size,
+            padding=kernel_size // 2,
+            groups=d_model
+        )
+
+        self.batch_norm = nn.BatchNorm1d(
+            d_model
+        )
+
+        self.activation = nn.SiLU()
+
+        self.pointwise_conv2 = nn.Conv1d(
+            d_model,
+            d_model,
+            kernel_size=1
+        )
+
+    def forward(
+        self,
+        x
+    ):
+
+        residual = x
+
+        x = self.layer_norm(x)
+
+        x = x.transpose(
+            1,
+            2
+        )
+
+        x = self.pointwise_conv1(x)
+
+        x = self.glu(x)
+
+        x = self.depthwise_conv(x)
+
+        x = self.batch_norm(x)
+
+        x = self.activation(x)
+
+        x = self.pointwise_conv2(x)
+
+        x = x.transpose(
+            1,
+            2
+        )
+
+        return x + residual
+    
+class FeedForwardModule(
+    nn.Module
+):
+
+    def __init__(
+        self,
+        d_model,
+        ff_dim
+    ):
+
+        super().__init__()
+
+        self.net = nn.Sequential(
+
+            nn.LayerNorm(
+                d_model
+            ),
+
+            nn.Linear(
+                d_model,
+                ff_dim
+            ),
+
+            nn.SiLU(),
+
+            nn.Dropout(
+                DROPOUT
+            ),
+
+            nn.Linear(
+                ff_dim,
+                d_model
+            ),
+
+            nn.Dropout(
+                DROPOUT
+            )
+        )
+
+    def forward(
+        self,
+        x
+    ):
+
+        return (
+            0.5 *
+            self.net(x)
+        )
+
+class ConformerBlock(
+    nn.Module
+):
+
+    def __init__(
+        self,
+        d_model,
+        nhead,
+        ff_dim
+    ):
+
+        super().__init__()
+
+        self.ffn1 = FeedForwardModule(
+            d_model,
+            ff_dim
+        )
+
+        self.attention_norm = nn.LayerNorm(
+            d_model
+        )
+
+        self.attention = nn.MultiheadAttention(
+            embed_dim=d_model,
+            num_heads=nhead,
+            dropout=DROPOUT,
+            batch_first=True
+        )
+
+        self.conv_module = ConformerConvModule(
+            d_model,
+            CONFORMER_KERNEL_SIZE
+        )
+
+        self.ffn2 = FeedForwardModule(
+            d_model,
+            ff_dim
+        )
+
+        self.final_norm = nn.LayerNorm(
+            d_model
+        )
+
+    def forward(
+        self,
+        x
+    ):
+
+        x = x + self.ffn1(x)
+
+        attn_input = self.attention_norm(x)
+
+        attn_output, _ = self.attention(
+            attn_input,
+            attn_input,
+            attn_input
+        )
+
+        x = x + attn_output
+
+        x = self.conv_module(x)
+
+        x = x + self.ffn2(x)
+
+        x = self.final_norm(x)
+
+        return x
+    
+class ConformerEncoder(
+    nn.Module
+):
+
+    def __init__(self):
+
+        super().__init__()
+
+        self.layers = nn.ModuleList(
+
+            [
+                ConformerBlock(
+                    D_MODEL,
+                    NHEAD,
+                    CONFORMER_FFN_DIM
+                )
+                for _ in range(
+                    NUM_CONFORMER_LAYERS
+                )
+            ]
+        )
+
+    def forward(
+        self,
+        x
+    ):
+
+        for layer in self.layers:
+
+            x = layer(x)
+
+        return x
+    
 class MiniWhisper(nn.Module):
 
     def __init__(self):
@@ -103,11 +332,6 @@ class MiniWhisper(nn.Module):
             DROPOUT
         )
 
-        self.token_embedding = nn.Embedding(
-            vocab_size,
-            D_MODEL
-        )
-
         self.encoder_pos = PositionalEncoding(
             D_MODEL
         )
@@ -116,20 +340,30 @@ class MiniWhisper(nn.Module):
             D_MODEL
         )
 
-        self.transformer = nn.Transformer(
+        self.encoder = ConformerEncoder()
+
+        self.token_embedding = nn.Embedding(
+            vocab_size,
+            D_MODEL
+        )
+
+        decoder_layer = nn.TransformerDecoderLayer(
             d_model=D_MODEL,
             nhead=NHEAD,
-            num_encoder_layers=NUM_ENCODER_LAYERS,
-            num_decoder_layers=NUM_DECODER_LAYERS,
-            dropout=DROPOUT,
-            batch_first=True
+            batch_first=True,
+            dropout=DROPOUT
+        )
+
+        self.decoder = nn.TransformerDecoder(
+            decoder_layer,
+            num_layers=NUM_DECODER_LAYERS
         )
 
         self.classifier = nn.Linear(
             D_MODEL,
             vocab_size
         )
-
+        
     def generate_mask(
         self,
         size
@@ -156,10 +390,6 @@ class MiniWhisper(nn.Module):
         tgt
     ):
 
-        # -------------------------
-        # Audio Encoder
-        # -------------------------
-
         src = src.transpose(
             1,
             2
@@ -182,13 +412,9 @@ class MiniWhisper(nn.Module):
             src
         )
 
-        src = self.dropout(
+        src = self.encoder(
             src
         )
-
-        # -------------------------
-        # Text Decoder
-        # -------------------------
 
         tgt = self.token_embedding(
             tgt
@@ -198,17 +424,13 @@ class MiniWhisper(nn.Module):
             tgt
         )
 
-        tgt = self.dropout(
-            tgt
-        )
-
         tgt_mask = self.generate_mask(
             tgt.shape[1]
         )
 
-        output = self.transformer(
-            src=src,
+        output = self.decoder(
             tgt=tgt,
+            memory=src,
             tgt_mask=tgt_mask
         )
 
@@ -216,4 +438,4 @@ class MiniWhisper(nn.Module):
             output
         )
 
-        return output
+        return output 
